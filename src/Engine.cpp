@@ -92,10 +92,10 @@ int ci(float v) { return int(std::lround(std::clamp(v, 0.f, 255.f))); }
 // ---------------------------------------------------------------- enum names (for custom preset JSON)
 
 constexpr char const* kMotif[] = {"Stars", "Orbs", "Rain", "Snow", "Embers", "Vines", "Pillars", "Skyline", "Waves", "Rings",
-	"Shards", "Grid", "Bars", "Bubbles", "Leaves", "Gears", "Crystals", "Bolts", "Dunes", "Mist", "Spirals", "Pixels", "Hexes", "Beams"};
+	"Shards", "Grid", "Bars", "Bubbles", "Leaves", "Gears", "Crystals", "Bolts", "Dunes", "Mist", "Spirals", "Pixels", "Hexes", "Beams", "Mountains", "Clouds", "Trees", "Lanterns", "Constellations"};
 constexpr char const* kLight[] = {"Pulse", "Strobe", "Breathe", "Chase", "Offbeat", "Accent", "Wash", "Flicker"};
 constexpr char const* kMotion[] = {"Static", "Parallax", "Bob", "Fall", "Rise"};
-constexpr char const* kBand[] = {"Top", "Back", "Floor", "Full"};
+constexpr char const* kBand[] = {"Top", "Back", "Floor", "Full", "Mid"};
 
 template <size_t N>
 int indexOf(char const* const (&arr)[N], std::string const& s) {
@@ -263,6 +263,8 @@ struct LevelInfo {
 	bool hasBg = false, hasGround = false;
 	RGB bg{}, ground{};
 	int objectCount = 0;
+	std::vector<float> winLo, winHi; // gameplay extents per window
+	std::vector<PortalMark> portals;
 };
 
 std::vector<std::string> split(std::string const& s, char d) {
@@ -292,6 +294,44 @@ float speedUnitsPerSec(int idx) {
 		case 4: return 576.0f;
 		default: return 311.58f;
 	}
+}
+
+constexpr float WIN = 240.f; // window used for the path-height profile (8 blocks)
+
+// Best-effort list of trigger IDs, so triggers parked far above/below the level don't distort the profile.
+bool isTriggerId(int id) {
+	static std::unordered_set<int> const t = {
+		29, 30, 104, 105, 221, 717, 718, 743, 899, 900, 901, 915, 1006, 1007, 1049, 1268, 1346, 1347, 1520, 1585,
+		1595, 1611, 1612, 1616, 1811, 1812, 1815, 1817, 1818, 1819, 1912, 1913, 1914, 1915, 1916, 1917, 1932, 1934,
+		1935, 2015, 2016, 2062, 2063, 2064, 2065, 2066, 2067, 2068, 2899, 2900, 2901, 2902, 2903, 2904, 2905, 2907,
+		2909, 2910, 2911, 2912, 2913, 2914, 2915, 2916, 2917, 2919, 2920, 2921, 2922, 2923, 2924, 3006, 3007, 3008,
+		3009, 3010, 3011, 3012, 3013, 3014, 3015, 3016, 3017, 3018, 3019, 3020, 3021, 3022, 3023, 3024, 3029, 3030,
+		3031, 3032, 3033, 3600, 3602, 3604, 3607, 3608, 3609, 3612, 3613, 3614, 3615, 3617, 3618, 3619, 3620, 3641,
+		3642, 3643, 3660, 3661};
+	return t.count(id) > 0;
+}
+
+void classifyPortal(int id, float x, LevelInfo& L) {
+	PortalKind k;
+	switch (id) {
+		case 12: k = PortalKind::Cube; break;
+		case 13: k = PortalKind::Ship; break;
+		case 47: k = PortalKind::Ball; break;
+		case 111: k = PortalKind::Ufo; break;
+		case 660: k = PortalKind::Wave; break;
+		case 745: k = PortalKind::Robot; break;
+		case 1331: k = PortalKind::Spider; break;
+		case 1933: k = PortalKind::Swing; break;
+		case 10: k = PortalKind::GravDown; break;
+		case 11: k = PortalKind::GravUp; break;
+		case 99: k = PortalKind::Normal; break;
+		case 101: k = PortalKind::Mini; break;
+		case 286: k = PortalKind::Dual; break;
+		case 287: k = PortalKind::Single; break;
+		case 200: case 201: case 202: case 203: case 1334: k = PortalKind::Speed; break;
+		default: return;
+	}
+	L.portals.push_back({x, k});
 }
 
 LevelInfo analyse(std::string const& level, int marginBlocks) {
@@ -337,8 +377,16 @@ LevelInfo analyse(std::string const& level, int marginBlocks) {
 		else if (id == 203) L.speeds.push_back({x, 3});
 		else if (id == 1334) L.speeds.push_back({x, 4});
 		pts.push_back({x, y});
+		classifyPortal(id, x, L);
+		if (!isTriggerId(id) && y > -30.f && y < 900.f) {
+			size_t w = size_t(std::max(0.f, x) / WIN);
+			if (L.winLo.size() <= w) { L.winLo.resize(w + 1, 1e9f); L.winHi.resize(w + 1, -1e9f); }
+			L.winLo[w] = std::min(L.winLo[w], y);
+			L.winHi[w] = std::max(L.winHi[w], y);
+		}
 	}
 	std::sort(L.speeds.begin(), L.speeds.end());
+	std::sort(L.portals.begin(), L.portals.end(), [](PortalMark const& a, PortalMark const& b) { return a.x < b.x; });
 
 	// Protect everything that's already in the level (gameplay AND earlier decoration).
 	for (auto [x, y] : pts) {
@@ -367,6 +415,30 @@ bool blocked(LevelInfo const& L, float x, float y, float halfW, float halfH) {
 			if (it->second.test(size_t(cy))) return true;
 	}
 	return false;
+}
+
+float profileLo(LevelInfo const& L, float x) {
+	size_t w = size_t(std::max(0.f, x) / WIN);
+	if (w >= L.winLo.size() || L.winLo[w] > 1e8f) return 15.f;
+	return L.winLo[w];
+}
+float profileHi(LevelInfo const& L, float x) {
+	size_t w = size_t(std::max(0.f, x) / WIN);
+	if (w >= L.winHi.size() || L.winHi[w] < -1e8f) return 105.f;
+	return L.winHi[w];
+}
+
+// Vertical extent of each band at one spot of the level. `top` is the lowest y decoration may use above
+// the gameplay there. topY is where hanging shapes attach (just above the camera's top edge).
+void bandRange(Band b, float top, float localLo, float localHi, float& lo, float& hi, float& topY) {
+	topY = std::max(top + 120.f, 330.f);
+	switch (b) {
+		case Band::Top: lo = top; hi = top + 330.f; break;
+		case Band::Back: lo = 45.f; hi = std::max(top, 330.f) + 150.f; break;
+		case Band::Floor: lo = 45.f; hi = 45.f + 270.f; break;
+		case Band::Mid: lo = std::max(45.f, localLo - 60.f); hi = std::max(localHi + 150.f, lo + 120.f); break;
+		default: lo = 45.f; hi = std::max(top, 330.f) + 330.f; break;
+	}
 }
 
 // ---------------------------------------------------------------- beat timeline (time <-> x)
@@ -462,6 +534,10 @@ Cluster makeCluster(Motif m, float sc, Rng& r) {
 	Cluster c;
 	auto add = [&](float dx, float dy, float sx, float sy, float rot = 0.f, int b = BLOCK) {
 		c.pieces.push_back({dx, dy, sx * sc, sy * sc, rot, b});
+	};
+	// like add(), but offsets scale with the cluster too (used by the larger motifs)
+	auto addS = [&](float dx, float dy, float sx, float sy, float rot = 0.f, int b = BLOCK) {
+		add(dx * sc, dy * sc, sx, sy, rot, b);
 	};
 	auto bounds = [&] {
 		float w = 0.2f, h = 0.2f;
@@ -559,6 +635,50 @@ Cluster makeCluster(Motif m, float sc, Rng& r) {
 			add(0, 0, .3f, .3f, 30.f);
 		} break;
 		case Motif::Beams: add(0, 0, .25f, 12.f, r.range(8.f, 28.f) * (r.chance(.5f) ? 1.f : -1.f)); c.anchorTop = true; break;
+		case Motif::Mountains: {
+			float w = r.range(6.f, 12.f), h = r.range(3.f, 7.f);
+			int steps = 8;
+			for (int i = 0; i < steps; ++i) {
+				float t = float(i) / float(steps), sh = h / float(steps);
+				addS(0, sh * (float(i) + .5f), w * (1.f - t), sh);
+			}
+			c.anchorBottom = true;
+		} break;
+		case Motif::Clouds: {
+			float w = r.range(2.f, 3.4f);
+			addS(0, 0, w, .9f);
+			addS(-w * .3f, .45f, w * .55f, .8f);
+			addS(w * .15f, .6f, w * .6f, .9f);
+		} break;
+		case Motif::Trees: {
+			float h = r.range(1.5f, 3.5f);
+			addS(0, h * .5f, .3f, h);
+			addS(0, h + .2f, 1.8f, .55f);
+			addS(0, h + .7f, 1.3f, .55f);
+			addS(0, h + 1.2f, .8f, .55f);
+			c.anchorBottom = true;
+		} break;
+		case Motif::Lanterns: {
+			float len = r.range(1.f, 3.f);
+			addS(0, -len * .5f, .04f, len);
+			addS(0, -len - .35f, .5f, .7f);
+			addS(0, -len - .75f, .3f, .15f);
+			c.anchorTop = true;
+		} break;
+		case Motif::Constellations: {
+			int n = r.irange(4, 7);
+			float px = 0.f, py = 0.f;
+			for (int i = 0; i < n; ++i) {
+				float nx = px + r.range(.8f, 2.f), ny = py + r.range(-1.2f, 1.2f);
+				addS(nx, ny, .22f, .22f, 45.f);
+				if (i > 0) {
+					float dx = nx - px, dy = ny - py;
+					float len = std::sqrt(dx * dx + dy * dy);
+					addS((nx + px) * .5f, (ny + py) * .5f, len, .03f, -std::atan2(dy, dx) * 57.29578f);
+				}
+				px = nx; py = ny;
+			}
+		} break;
 		default: add(0, 0, .3f, .3f); break;
 	}
 	if (m != Motif::Grid) bounds();
@@ -651,24 +771,18 @@ struct Ctx {
 	int rejected = 0;
 };
 
-float bandLo(Band b, LevelInfo const& L, int margin) {
-	float top = L.maxY + float(margin) * U;
-	switch (b) {
-		case Band::Top: return std::max(top, 150.f);
-		default: return 45.f;
-	}
-}
-float bandHi(Band b, LevelInfo const& L, int margin) {
-	float top = L.maxY + float(margin) * U;
-	switch (b) {
-		case Band::Top: return std::max(top, 150.f) + 330.f;
-		case Band::Floor: return 45.f + 270.f;
-		case Band::Back: return std::max(top, 330.f) + 150.f;
-		default: return std::max(top, 330.f) + 330.f;
-	}
-}
+float intensityDensity(int i) { return i == 0 ? 0.5f : (i == 2 ? 2.2f : 1.3f); }
 
-float intensityDensity(int i) { return i == 0 ? 0.4f : (i == 2 ? 1.7f : 1.f); }
+bool isGrounded(Motif m) {
+	return m == Motif::Skyline || m == Motif::Crystals || m == Motif::Mountains || m == Motif::Trees;
+}
+bool hangs(Motif m) {
+	return m == Motif::Vines || m == Motif::Bolts || m == Motif::Beams || m == Motif::Lanterns;
+}
+bool tiny(Motif m) {
+	return m == Motif::Stars || m == Motif::Orbs || m == Motif::Rain || m == Motif::Snow || m == Motif::Embers
+		|| m == Motif::Bubbles || m == Motif::Leaves || m == Motif::Pixels;
+}
 
 void buildLayer(Ctx& c, Preset const& P, Layer const& Ly, int layerIdx, float x0, float x1, int intensity, float speedMul, Rng& r) {
 	auto& o = c.o;
@@ -679,30 +793,45 @@ void buildLayer(Ctx& c, Preset const& P, Layer const& Ly, int layerIdx, float x0
 	// how many clusters
 	int clusters = screenLocked ? std::max(1, int(std::lround(float(Ly.count) * dens * 0.5f)))
 	                            : std::max(1, int(std::lround(float(Ly.count) * dens * len / 1000.f)));
-	clusters = std::min(clusters, 400);
+	clusters = std::min(clusters, 500);
 
 	int group = c.nextGroup++;
 	int chan = c.channel(Ly.slot);
-	float lo = bandLo(Ly.band, c.L, c.S.safetyMargin), hi = bandHi(Ly.band, c.L, c.S.safetyMargin);
-	bool checkGameplay = Ly.band != Band::Top;
+	// Back layers are a backdrop and may sit behind gameplay (kept dim so the level stays readable);
+	// everything else keeps clear of existing objects.
+	bool checkGameplay = Ly.band == Band::Floor || Ly.band == Band::Full || Ly.band == Band::Mid;
+	float alpha = Ly.band == Band::Back ? std::min(Ly.alpha, 0.6f) : Ly.alpha;
 	float p = std::clamp(Ly.parallax, 0.f, 0.94f);
+	int margin = c.S.safetyMargin;
 	int placed = 0;
 
 	for (int i = 0; i < clusters; ++i) {
 		if (!o.room(8)) { ++o.dropped; continue; }
 		auto cl = makeCluster(Ly.motif, Ly.scale, r);
 
-		float xt, y;
-		if (screenLocked) {
-			xt = x0 + r.range(0.f, 420.f);
-		} else {
-			xt = r.range(x0, x0 + len);
+		float xt = screenLocked ? x0 + r.range(0.f, 420.f) : r.range(x0, x0 + len);
+
+		// follow the path: decoration is placed relative to the gameplay at THIS x, not a fixed line
+		float localLo = c.S.followPortals ? profileLo(c.L, xt) : 15.f;
+		float localHi = c.S.followPortals ? profileHi(c.L, xt) : c.L.maxY;
+		float top = std::max(localHi + float(margin) * U, 150.f);
+		float lo, hi, topY;
+		bandRange(Ly.band, top, localLo, localHi, lo, hi, topY);
+
+		float y = r.range(lo, hi);
+		if (cl.anchorBottom || isGrounded(Ly.motif)) y = 45.f;
+		if (cl.anchorTop) y = topY;
+
+		// elevated paths: ground-standing shapes grow tall enough to reach up toward the path
+		if (c.S.followPortals && Ly.band == Band::Floor && (cl.anchorBottom || isGrounded(Ly.motif)) && localLo > 120.f) {
+			float room = localLo - float(margin) * U - 45.f;
+			float h = std::max(cl.halfH * 2.f * U, 30.f);
+			float sv = std::clamp(room / h, 1.f, 4.f);
+			if (sv > 1.01f) {
+				for (auto& pc : cl.pieces) { pc.dy *= sv; pc.sy *= sv; }
+				cl.halfH *= sv;
+			}
 		}
-		float yy = r.range(lo, hi);
-		y = yy;
-		if (cl.anchorBottom) y = std::max(lo, 45.f);
-		if (cl.anchorTop) y = hi;
-		if (Ly.motif == Motif::Skyline || Ly.motif == Motif::Crystals) y = 45.f; // grounded shapes sit on the floor band
 
 		// world x after compensating the camera-follow parallax
 		float xw = (Ly.motion == Motion::Parallax || (!screenLocked && Ly.motion != Motion::Static)) && p > 0.f
@@ -710,8 +839,6 @@ void buildLayer(Ctx& c, Preset const& P, Layer const& Ly, int layerIdx, float x0
 		if (screenLocked) xw = xt;
 
 		if (checkGameplay && !screenLocked) {
-			// parallax layers drift, so only the "arrival" position can be checked precisely;
-			// use a generous box for them.
 			float pad = (p > 0.f) ? 1.5f : 0.f;
 			float cy = y + (cl.anchorBottom ? cl.halfH * U : 0.f) - (cl.anchorTop ? cl.halfH * U : 0.f);
 			if (blocked(c.L, xt, cy, (cl.halfW + pad) * U, (cl.halfH + pad) * U)) { ++c.rejected; continue; }
@@ -734,7 +861,7 @@ void buildLayer(Ctx& c, Preset const& P, Layer const& Ly, int layerIdx, float x0
 	float beat = c.S.bpm > 0.f ? 60.f / c.S.bpm : 0.5f;
 	float yT = 0.f;
 
-	if (Ly.alpha < 0.99f && o.room()) alphaTrigger(o, xs, yT, group, Ly.alpha, 0.f);
+	if (alpha < 0.99f && o.room()) alphaTrigger(o, xs, yT, group, alpha, 0.f);
 
 	bool follows = screenLocked || ((Ly.motion != Motion::Static) && p > 0.f);
 	if (follows && o.room()) cameraFollow(o, x0, yT, group, screenLocked ? 1.f : p, secs + 2.f);
@@ -768,6 +895,148 @@ void buildLayer(Ctx& c, Preset const& P, Layer const& Ly, int layerIdx, float x0
 			}
 		} break;
 		default: break;
+	}
+}
+
+// ---------------------------------------------------------------- portals
+
+// Gamemode portals recolour the decoration (each mode gets its own hue shift) and flash the lights;
+// speed, gravity, size and dual portals give a short accent pulse.
+void buildPortalFX(Ctx& c, Preset const& P, float x0, float x1, int intensity) {
+	if (!c.S.followPortals) return;
+	auto& o = c.o;
+	int ch2 = c.channel(2), ch3 = c.channel(3), ch4 = c.channel(4);
+	for (auto const& pm : c.L.portals) {
+		if (pm.x < x0 || pm.x >= x1) continue;
+		if (!o.room(6)) break;
+		float hue = 0.f;
+		bool mode = true;
+		switch (pm.kind) {
+			case PortalKind::Cube: hue = 0.f; break;
+			case PortalKind::Ship: hue = 25.f; break;
+			case PortalKind::Ball: hue = 60.f; break;
+			case PortalKind::Ufo: hue = -35.f; break;
+			case PortalKind::Wave: hue = 120.f; break;
+			case PortalKind::Robot: hue = -70.f; break;
+			case PortalKind::Spider: hue = 170.f; break;
+			case PortalKind::Swing: hue = -120.f; break;
+			default: mode = false; break;
+		}
+		if (mode) {
+			colorTrigger(o, pm.x, 0, ch2, tweak(P.palette[2], hue, 1.f, 1.f), 0.6f);
+			colorTrigger(o, pm.x, 0, ch3, tweak(P.palette[3], hue, 1.f, 1.f), 0.6f);
+			pulseChannel(o, pm.x, 0, ch4, P.palette[4], 0.02f, 0.1f, 0.5f);
+		} else {
+			pulseChannel(o, pm.x, 0, ch4, P.palette[4], 0.02f, 0.05f, 0.3f);
+			if (P.shake && intensity == 2 && pm.kind == PortalKind::Speed) shakeTrigger(o, pm.x, 0, 1.5f, 0.15f);
+		}
+	}
+}
+
+bool isFlying(PortalKind k) {
+	return k == PortalKind::Ship || k == PortalKind::Ufo || k == PortalKind::Wave || k == PortalKind::Swing;
+}
+
+// Ship / UFO / wave / swing sections are tunnels: trim the ceiling and floor edges with glowing strips
+// that pulse with the lights.
+void buildEdges(Ctx& c, Preset const& P, float x0, float x1, int intensity) {
+	if (!c.S.followPortals || intensity == 0) return;
+	(void)P;
+	auto& o = c.o;
+	std::vector<std::pair<float, float>> segs;
+	float start = -1.f;
+	for (auto const& pm : c.L.portals) {
+		if (pm.kind > PortalKind::Swing) continue; // not a gamemode portal
+		if (start >= 0.f) { segs.push_back({start, pm.x}); start = -1.f; }
+		if (isFlying(pm.kind)) start = pm.x;
+	}
+	if (start >= 0.f) segs.push_back({start, x1});
+
+	int group = -1;
+	int ch4 = c.channel(4);
+	float step = intensity == 2 ? 60.f : 120.f;
+	int pieces = 0;
+	for (auto [sa, sb] : segs) {
+		float a = std::max(sa, x0), b = std::min(sb, x1);
+		for (float x = a; x < b && pieces < 400 && o.room(4); x += step) {
+			if (group < 0) group = c.nextGroup++;
+			float hi = profileHi(c.L, x), lo = profileLo(c.L, x);
+			o.deco(x, hi + 0.7f * U, step / U + 0.2f, 0.35f, 0.f, SLAB, ch4, -1, 8, group);
+			++pieces;
+			if (lo > 75.f) {
+				o.deco(x, lo - 0.7f * U, step / U + 0.2f, 0.35f, 0.f, SLAB, ch4, -1, 8, group);
+				++pieces;
+			}
+		}
+	}
+	if (group >= 0 && o.room()) alphaTrigger(o, std::max(0.f, x0 - 60.f), 0.f, group, 0.7f, 0.f);
+}
+
+// ---------------------------------------------------------------- extra background layers ("richness")
+
+struct Pool { std::vector<Motif> far, mid, near; };
+
+Pool poolFor(std::string const& cat) {
+	using enum Motif;
+	if (cat == "Nature") return {{Mountains, Clouds, Mist}, {Trees, Pillars, Vines}, {Leaves, Orbs, Bubbles}};
+	if (cat == "Space") return {{Stars, Mist, Spirals}, {Orbs, Rings, Constellations}, {Stars, Pixels, Embers}};
+	if (cat == "Dark") return {{Skyline, Mist, Mountains}, {Pillars, Shards, Trees}, {Embers, Orbs, Rain}};
+	if (cat == "Elemental") return {{Mountains, Mist, Clouds}, {Crystals, Bolts, Shards}, {Embers, Snow, Rain}};
+	if (cat == "Cyber") return {{Skyline, Grid, Beams}, {Bars, Hexes, Gears}, {Pixels, Rain, Stars}};
+	if (cat == "Retro") return {{Mountains, Rings, Grid}, {Bars, Skyline, Dunes}, {Pixels, Stars, Orbs}};
+	if (cat == "Abstract") return {{Rings, Waves, Spirals}, {Hexes, Shards, Crystals}, {Orbs, Pixels, Bubbles}};
+	if (cat == "Sweet") return {{Clouds, Mist, Dunes}, {Orbs, Bubbles, Trees}, {Pixels, Stars, Leaves}};
+	if (cat == "Industrial") return {{Skyline, Gears, Mist}, {Pillars, Bars, Gears}, {Embers, Pixels, Rain}};
+	if (cat == "Fantasy") return {{Mountains, Constellations, Clouds}, {Trees, Skyline, Lanterns}, {Orbs, Leaves, Snow}};
+	return {{Mist, Mountains, Skyline}, {Shards, Orbs, Hexes}, {Pixels, Orbs, Stars}};
+}
+
+// Adds a far backdrop layer, a mid layer around the path and a near particle layer, themed to the preset's
+// category. richness 1 = two sets of three layers, richness 2 = four sets.
+void enrich(Preset& p, int richness, Rng& r) {
+	if (richness <= 0) return;
+	auto pool = poolFor(p.category);
+	auto pick = [&](std::vector<Motif> const& v) { return v[size_t(r.irange(0, int(v.size()) - 1))]; };
+	int rounds = richness >= 2 ? 4 : 2;
+	for (int k = 0; k < rounds; ++k) {
+		float kf = float(k);
+
+		Layer far;
+		far.motif = pick(pool.far);
+		far.band = hangs(far.motif) ? Band::Top : Band::Back;
+		far.motion = Motion::Parallax;
+		far.count = r.irange(5, 9) * (tiny(far.motif) ? 8 : 1);
+		far.scale = r.range(1.6f, 2.6f) * (tiny(far.motif) ? 0.35f : 1.f);
+		far.parallax = r.range(.86f, .93f) - .05f * kf;
+		far.alpha = r.range(.22f, .38f) + .08f * kf;
+		far.slot = r.chance(.5f) ? 1 : 2;
+		far.z = -3;
+		p.layers.push_back(far);
+
+		Layer mid;
+		mid.motif = pick(pool.mid);
+		mid.band = hangs(mid.motif) ? Band::Top : Band::Mid;
+		mid.motion = r.chance(.35f) ? Motion::Bob : Motion::Parallax;
+		mid.count = r.irange(7, 13) * (tiny(mid.motif) ? 3 : 1);
+		mid.scale = r.range(1.f, 1.5f) * (tiny(mid.motif) ? 0.6f : 1.f);
+		mid.parallax = r.range(.55f, .75f);
+		mid.alpha = r.range(.5f, .7f);
+		mid.slot = r.chance(.5f) ? 2 : 3;
+		mid.z = -1;
+		p.layers.push_back(mid);
+
+		Layer near;
+		near.motif = pick(pool.near);
+		near.band = Band::Full;
+		int mo = r.irange(0, 2);
+		near.motion = mo == 0 ? Motion::Fall : (mo == 1 ? Motion::Rise : Motion::Bob);
+		near.count = int(float(r.irange(16, 30)) * (tiny(near.motif) ? 1.5f : 1.f));
+		near.scale = r.range(.5f, .9f);
+		near.parallax = r.range(.25f, .4f);
+		near.alpha = r.range(.6f, .9f);
+		near.slot = r.chance(.5f) ? 3 : 4;
+		near.z = -1;
+		p.layers.push_back(near);
 	}
 }
 
@@ -947,21 +1216,37 @@ Report generate(LevelEditorLayer* lel, Settings const& S) {
 		if (sec.useMod) p = applyMod(p, sec.mod);
 		adaptPalette(p, L, S.palette);
 		vary(p, S.variation, r);
+		enrich(p, S.richness, r);
 
 		int intensity = sec.intensity >= 0 ? sec.intensity : int(S.intensity);
 		float speedMul = S.globalMod.speed * (sec.useMod ? sec.mod.speed : 1.f);
 
 		R.presetsUsed.push_back(base->name);
 
+		out.budget = S.maxObjects;
 		// palette: first section sets it immediately, later ones fade in just before the boundary
 		float px = si == 0 ? 0.f : std::max(0.f, sec.x0 - T.speedAt(sec.x0) * 1.0f);
 		if (out.room(10)) setPalette(c, p, px, si == 0 ? 0.f : 1.0f);
 		if (si > 0 && out.room(2)) pulseChannel(out, sec.x0, 0, c.channel(4), p.palette[4], 0.03f, 0.1f, 0.6f);
 
-		// lighting first (highest priority for the budget), then decoration layers
+		// Budget: every section gets a share proportional to its length (unused budget carries forward),
+		// a quarter of it goes to portal effects / lighting / edge trim, and the layers split the rest evenly
+		// so one layer can't starve the others.
+		int secStart = out.objects + out.triggers;
+		float remLen = std::max(1.f, secs.back().x1 - sec.x0);
+		int share = int(float(std::max(0, S.maxObjects - secStart)) * std::min(1.f, (sec.x1 - sec.x0) / remLen));
+		int secEnd = secStart + share;
+		out.budget = secStart + share / 4;
+		buildPortalFX(c, p, sec.x0, sec.x1, intensity);
 		buildLighting(c, p, sec.x0, sec.x1, intensity, r);
-		for (size_t li = 0; li < p.layers.size(); ++li)
+		buildEdges(c, p, sec.x0, sec.x1, intensity);
+		for (size_t li = 0; li < p.layers.size(); ++li) {
+			int used = out.objects + out.triggers;
+			int left = int(p.layers.size() - li);
+			out.budget = used + std::max(0, secEnd - used) / left;
 			buildLayer(c, p, p.layers[li], int(li), sec.x0, sec.x1, intensity, speedMul, r);
+		}
+		out.budget = S.maxObjects;
 	}
 
 	R.objects = out.objects;
@@ -1001,6 +1286,85 @@ Report generate(LevelEditorLayer* lel, Settings const& S) {
 		R.dropped > 0 ? fmt::format("Budget reached, {} pieces skipped. ", R.dropped) : std::string(),
 		R.rejected > 0 ? fmt::format("{} placements skipped to keep gameplay clear.", R.rejected) : std::string());
 	return R;
+}
+
+// ================================================================ preview / map (used by the popup)
+
+LevelMap mapLevel(LevelEditorLayer* lel) {
+	LevelMap M;
+	if (!lel) return M;
+	auto L = analyse(lel->getLevelString(), 0);
+	M.length = std::max(L.endX + 240.f, 900.f);
+	M.window = WIN;
+	M.portals = L.portals;
+	size_t n = size_t(M.length / WIN) + 1;
+	for (size_t i = 0; i < n; ++i) {
+		float x = float(i) * WIN + 1.f;
+		M.lo.push_back(profileLo(L, x));
+		M.hi.push_back(profileHi(L, x));
+	}
+	M.hasBg = L.hasBg; M.bg = L.bg;
+	M.hasGround = L.hasGround; M.ground = L.ground;
+	return M;
+}
+
+void adaptPreview(Preset& p, LevelMap const& m, PaletteMode mode) {
+	LevelInfo L;
+	L.hasBg = m.hasBg; L.bg = m.bg;
+	L.hasGround = m.hasGround; L.ground = m.ground;
+	adaptPalette(p, L, mode);
+}
+
+PreviewScene previewPreset(Preset p, int intensity, int richness, int seed, float variation) {
+	Rng r(uint64_t(uint32_t(seed)) * 7919ull + 13ull);
+	vary(p, variation, r);
+	enrich(p, richness, r);
+
+	PreviewScene S;
+	S.bg = p.palette[0];
+	S.ground = mix(p.palette[0], p.palette[1], 0.6f);
+	S.light = p.palette[4];
+	float dens = intensityDensity(intensity);
+
+	// far layers first so near ones draw on top
+	std::vector<size_t> order(p.layers.size());
+	for (size_t i = 0; i < order.size(); ++i) order[i] = i;
+	std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return p.layers[a].parallax > p.layers[b].parallax; });
+
+	for (size_t oi : order) {
+		auto const& Ly = p.layers[oi];
+		if (S.pieces.size() > 1400) break;
+		bool locked = Ly.parallax >= 0.95f && Ly.motion != Motion::Parallax;
+		int n = locked ? std::max(1, int(float(Ly.count) * dens * 0.5f))
+		               : std::max(1, int(std::lround(float(Ly.count) * dens * S.w / 1000.f)));
+		n = std::min(n, 90);
+		float alpha = Ly.band == Band::Back ? std::min(Ly.alpha, 0.6f) : Ly.alpha;
+		for (int i = 0; i < n; ++i) {
+			auto cl = makeCluster(Ly.motif, Ly.scale, r);
+			float lo, hi, topY;
+			bandRange(Ly.band, 180.f, 15.f, 120.f, lo, hi, topY);
+			float y = r.range(lo, hi);
+			if (cl.anchorBottom || isGrounded(Ly.motif)) y = 45.f;
+			if (cl.anchorTop) y = topY;
+			float x = r.range(0.f, S.w);
+			for (auto const& pc : cl.pieces)
+				S.pieces.push_back({x + pc.dx * U, y + pc.dy * U, pc.sx * U, pc.sy * U, pc.rot, p.palette[size_t(Ly.slot)], alpha});
+		}
+	}
+
+	// a little fake gameplay so you can judge how readable the result will be
+	RGB blk{232.f, 232.f, 245.f}, spike{255.f, 96.f, 96.f}, plr{90.f, 255.f, 130.f};
+	auto M = [&](float x, float y, float w, float h, float rot, RGB c) { S.mock.push_back({x, y, w, h, rot, c, 1.f}); };
+	M(110.f, 15.f, 28.f, 28.f, 0.f, plr);
+	M(250.f, 15.f, U, U, 0.f, blk);
+	M(280.f, 15.f, U, U, 0.f, blk);
+	M(280.f, 45.f, U, U, 0.f, blk);
+	M(310.f, 15.f, U, U, 0.f, blk);
+	M(310.f, 45.f, U, U, 0.f, blk);
+	M(310.f, 75.f, U, U, 0.f, blk);
+	M(380.f, 15.f, 20.f, 20.f, 45.f, spike);
+	for (int i = 0; i < 4; ++i) M(450.f + float(i) * U, 105.f, U, U, 0.f, blk);
+	return S;
 }
 
 } // namespace ad

@@ -19,7 +19,7 @@ inline RGB hex(uint32_t c) {
 enum class Motif : int {
 	Stars, Orbs, Rain, Snow, Embers, Vines, Pillars, Skyline, Waves, Rings,
 	Shards, Grid, Bars, Bubbles, Leaves, Gears, Crystals, Bolts, Dunes, Mist,
-	Spirals, Pixels, Hexes, Beams, MotifCount
+	Spirals, Pixels, Hexes, Beams, Mountains, Clouds, Trees, Lanterns, Constellations, MotifCount
 };
 
 // How the lighting reacts to the beat.
@@ -30,7 +30,9 @@ enum class Light : int {
 // How a layer moves.
 enum class Motion : int { Static, Parallax, Bob, Fall, Rise, MotionCount };
 
-enum class Band : int { Top, Back, Floor, Full, BandCount };
+// Top: above the local ceiling. Back: full-height backdrop behind everything.
+// Floor: grows up from the ground. Mid: around the gameplay path. Full: particles over the whole screen.
+enum class Band : int { Top, Back, Floor, Full, Mid, BandCount };
 
 struct Layer {
 	Motif motif = Motif::Stars;
