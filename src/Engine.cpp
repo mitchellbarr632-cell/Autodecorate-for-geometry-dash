@@ -974,7 +974,7 @@ void buildEdges(Ctx& c, Preset const& P, float x0, float x1, int intensity) {
 
 // ---------------------------------------------------------------- extra background layers ("richness")
 
-struct Pool { std::vector<Motif> far, mid, near; };
+struct Pool { std::vector<Motif> farSet, midSet, nearSet; };
 
 Pool poolFor(std::string const& cat) {
 	using enum Motif;
@@ -1001,20 +1001,20 @@ void enrich(Preset& p, int richness, Rng& r) {
 	for (int k = 0; k < rounds; ++k) {
 		float kf = float(k);
 
-		Layer far;
-		far.motif = pick(pool.far);
-		far.band = hangs(far.motif) ? Band::Top : Band::Back;
-		far.motion = Motion::Parallax;
-		far.count = r.irange(5, 9) * (tiny(far.motif) ? 8 : 1);
-		far.scale = r.range(1.6f, 2.6f) * (tiny(far.motif) ? 0.35f : 1.f);
-		far.parallax = r.range(.86f, .93f) - .05f * kf;
-		far.alpha = r.range(.22f, .38f) + .08f * kf;
-		far.slot = r.chance(.5f) ? 1 : 2;
-		far.z = -3;
-		p.layers.push_back(far);
+		Layer farL;
+		farL.motif = pick(pool.farSet);
+		farL.band = hangs(farL.motif) ? Band::Top : Band::Back;
+		farL.motion = Motion::Parallax;
+		farL.count = r.irange(5, 9) * (tiny(farL.motif) ? 8 : 1);
+		farL.scale = r.range(1.6f, 2.6f) * (tiny(farL.motif) ? 0.35f : 1.f);
+		farL.parallax = r.range(.86f, .93f) - .05f * kf;
+		farL.alpha = r.range(.22f, .38f) + .08f * kf;
+		farL.slot = r.chance(.5f) ? 1 : 2;
+		farL.z = -3;
+		p.layers.push_back(farL);
 
 		Layer mid;
-		mid.motif = pick(pool.mid);
+		mid.motif = pick(pool.midSet);
 		mid.band = hangs(mid.motif) ? Band::Top : Band::Mid;
 		mid.motion = r.chance(.35f) ? Motion::Bob : Motion::Parallax;
 		mid.count = r.irange(7, 13) * (tiny(mid.motif) ? 3 : 1);
@@ -1025,18 +1025,18 @@ void enrich(Preset& p, int richness, Rng& r) {
 		mid.z = -1;
 		p.layers.push_back(mid);
 
-		Layer near;
-		near.motif = pick(pool.near);
-		near.band = Band::Full;
+		Layer nearL;
+		nearL.motif = pick(pool.nearSet);
+		nearL.band = Band::Full;
 		int mo = r.irange(0, 2);
-		near.motion = mo == 0 ? Motion::Fall : (mo == 1 ? Motion::Rise : Motion::Bob);
-		near.count = int(float(r.irange(16, 30)) * (tiny(near.motif) ? 1.5f : 1.f));
-		near.scale = r.range(.5f, .9f);
-		near.parallax = r.range(.25f, .4f);
-		near.alpha = r.range(.6f, .9f);
-		near.slot = r.chance(.5f) ? 3 : 4;
-		near.z = -1;
-		p.layers.push_back(near);
+		nearL.motion = mo == 0 ? Motion::Fall : (mo == 1 ? Motion::Rise : Motion::Bob);
+		nearL.count = int(float(r.irange(16, 30)) * (tiny(nearL.motif) ? 1.5f : 1.f));
+		nearL.scale = r.range(.5f, .9f);
+		nearL.parallax = r.range(.25f, .4f);
+		nearL.alpha = r.range(.6f, .9f);
+		nearL.slot = r.chance(.5f) ? 3 : 4;
+		nearL.z = -1;
+		p.layers.push_back(nearL);
 	}
 }
 
