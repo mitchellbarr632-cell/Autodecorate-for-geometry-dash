@@ -1,0 +1,48 @@
+{
+	"geode": "6.1.0",
+	"gd": {
+		"win": "*",
+		"android": "*",
+		"mac": "*"
+	},
+	"version": "v1.0.0",
+	"id": "local.autodecorate",
+	"name": "Auto Decorate",
+	"developer": "You",
+	"description": "One-click level decoration with 100 presets, synced lighting, section styling and style transfer.",
+	"tags": ["editor", "utility"],
+	"settings": {
+		"max-objects": {
+			"type": "int",
+			"name": "Object budget",
+			"description": "Maximum objects + triggers added per generation.",
+			"default": 3000,
+			"min": 200,
+			"max": 20000
+		},
+		"safety-margin": {
+			"type": "int",
+			"name": "Gameplay safety margin (blocks)",
+			"description": "Decoration keeps this many blocks away from existing objects.",
+			"default": 2,
+			"min": 0,
+			"max": 8
+		},
+		"group-base": {
+			"type": "int",
+			"name": "First group ID used",
+			"description": "Groups are allocated upward from here. Raise it if your level already uses these IDs.",
+			"default": 3000,
+			"min": 1,
+			"max": 9000
+		},
+		"channel-base": {
+			"type": "int",
+			"name": "First color channel used",
+			"description": "Color channels are allocated upward from here.",
+			"default": 800,
+			"min": 1,
+			"max": 990
+		}
+	}
+}
